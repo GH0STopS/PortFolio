@@ -1,89 +1,193 @@
-import {useCallback, useRef, useState} from 'react';
-import {commands, helpText} from './content';
+import {useCallback, useEffect, useRef, useState} from 'react';
+import {commands, projectSlugs, suggestionList, type CommandName} from './content';
+import {commandLines, notFoundLines, unknownProjectLines, welcomeLines} from './outputs';
+import type {Block} from './typewriter/blocks';
+import {typeChip, typeSuggestions, type ChipTyping} from './typewriter/typers';
+import {prefersReducedMotion, type Typewriter} from './typewriter/useTypewriter';
 
-export type LineKind = 'input' | 'text' | 'error';
-export interface TerminalLine {
+// What the right pane shows. Each is a local image, badge set, or Hairline figure.
+export type Visual = 'portrait' | 'illustration' | 'terminal' | 'branches' | 'padlock' | 'badges';
+
+// One executed line. `input` is what the user typed, kept as a plain string and only
+// ever rendered as a React text child, so it is never interpreted as HTML. `input` is null for
+// the first screen, which is not a command.
+export interface Entry {
   id: number;
-  kind: LineKind;
-  text: string;
+  input: string | null;
+  command: CommandName | null; // null = unknown command
+  /** `projects <name>`: the matched project slug. */
+  project?: string;
+  /** `projects <name>` with a name that matches no project. */
+  unknownProject?: string;
+  /** What it printed, written by the typewriter engine. */
+  block: Block;
 }
 
-export const completions: string[] = [...commands, 'clear'];
+const visualFor: Record<CommandName, Visual | null> = {
+  help: null, // leaves the right pane as it is
+  whoami: 'portrait',
+  experience: 'terminal',
+  projects: 'branches',
+  skills: 'padlock',
+  certs: 'badges',
+  contact: 'illustration',
+};
 
-const MAX_LINES = 16;
-const MAX_INPUT = 80;
+export const MAX_INPUT = 80;
+const MAX_ENTRIES = 40;
+const MAX_HISTORY = 50;
 
-function helpLines(): string[] {
-  return completions.map((name) => `${name.padEnd(12)}${helpText[name as keyof typeof helpText]}`);
+function isCommand(name: string): name is CommandName {
+  return (commands as readonly string[]).includes(name);
 }
 
-function scrollToSection(id: string) {
-  const target = document.getElementById(id);
-  if (!target) return;
-  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  target.scrollIntoView({behavior: reduce ? 'auto' : 'smooth', block: 'start'});
-  history.replaceState(null, '', `#${id}`);
+// Exact slug, else a unique prefix ("nex" finds "nexora").
+function findProject(arg: string): string | undefined {
+  if (projectSlugs.includes(arg)) return arg;
+  const matches = projectSlugs.filter((slug) => slug.startsWith(arg));
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
-// All terminal text is stored as plain strings and rendered as React text
-// children, so user input is never interpreted as HTML.
-export function useTerminal() {
-  const [lines, setLines] = useState<TerminalLine[]>([]);
-  const nextId = useRef(0);
+// Random pick from the fixed list, never the same one twice in a row.
+const pickSuggestion = (current: string | null): string => {
+  const others = suggestionList.filter((name) => name !== current);
+  return others[Math.floor(Math.random() * others.length)];
+};
+
+// The grey suggestion types itself in, holds, deletes, then types the next. `target` is the full
+// text (what Tab accepts); `shown` is what is on screen. It never touches the avatar, so it is not
+// visitor activity. Under reduced motion it stays on one still pick.
+export function useSuggestion({clock}: Typewriter) {
+  const [text, setText] = useState(() => {
+    const first = pickSuggestion(null);
+    return {shown: first, target: first};
+  });
+  useEffect(() => {
+    if (prefersReducedMotion()) return;
+    const typer = typeSuggestions(clock, pickSuggestion, (shown, target) =>
+      setText((current) => (current.shown === shown && current.target === target ? current : {shown, target})),
+    );
+    return typer.stop;
+  }, [clock]);
+  return text;
+}
+
+/** The first screen. Its first lines fill the page header, the rest open the output pane. */
+export const WELCOME: Block = {id: 0, lines: welcomeLines()};
+
+export function useTerminal(tw: Typewriter, onClear?: () => void) {
+  const {engine, clock} = tw;
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [visual, setVisual] = useState<Visual>('portrait');
+  const [started, setStarted] = useState(false);
+  // A chip being typed into the input: the text shown so far, or null.
+  const [chipText, setChipText] = useState<string | null>(null);
+  const nextId = useRef(1);
   const past = useRef<string[]>([]);
   const cursor = useRef(0);
+  const chip = useRef<ChipTyping | null>(null);
 
-  const push = useCallback((entries: {kind: LineKind; text: string}[], reset = false) => {
-    setLines((current) =>
-      [...(reset ? [] : current), ...entries.map((entry) => ({...entry, id: nextId.current++}))].slice(-MAX_LINES),
-    );
+  // Right-pane cues: a line with a cue starts the dissolve to that visual.
+  useEffect(() => {
+    engine.handlers.onCue = (cue) => setVisual(cue as Visual);
+    return () => {
+      engine.handlers.onCue = undefined;
+    };
+  }, [engine]);
+
+  // First screen, once the intro is over.
+  const start = useCallback(() => {
+    setStarted(true);
+    setEntries([{id: 0, input: null, command: null, block: WELCOME}]);
+    engine.run(WELCOME);
+  }, [engine]);
+
+  const cancelChip = useCallback(() => {
+    chip.current?.cancel();
+    chip.current = null;
+    setChipText(null);
   }, []);
 
   const run = useCallback(
-    (raw: string) => {
-      const typed = raw.slice(0, MAX_INPUT);
-      const name = typed.trim().toLowerCase();
-      if (!name) return;
-      past.current.push(typed);
+    (raw: string): boolean => {
+      const typed = raw.slice(0, MAX_INPUT).trim();
+      if (!typed) return false;
+      if (past.current[past.current.length - 1] !== typed) past.current.push(typed);
+      if (past.current.length > MAX_HISTORY) past.current.shift();
       cursor.current = past.current.length;
-      const echo = {kind: 'input' as const, text: typed};
 
-      if (name === 'clear') {
-        push([], true);
-      } else if (name === 'help') {
-        push([echo, ...helpLines().map((text) => ({kind: 'text' as const, text}))]);
-      } else if ((commands as readonly string[]).includes(name)) {
-        push([echo, {kind: 'text', text: `opening ${name}`}]);
-        scrollToSection(name);
-      } else {
-        push([
-          echo,
-          {kind: 'error', text: `command not found: ${typed.trim()}`},
-          ...helpLines().map((text) => ({kind: 'text' as const, text})),
-        ]);
+      const [name, ...rest] = typed.toLowerCase().split(/\s+/);
+      const arg = rest.join(' ');
+      if (name === 'clear' && !arg) {
+        engine.clear(); // cancels everything still writing
+        cancelChip();
+        setEntries([]);
+        setVisual('portrait');
+        onClear?.();
+        return true;
       }
+
+      let entry: Omit<Entry, 'id' | 'block'> = {input: typed, command: null};
+      let lines = notFoundLines(typed);
+      if (isCommand(name) && !arg) {
+        entry = {input: typed, command: name};
+        lines = commandLines(name);
+      } else if (name === 'projects' && arg) {
+        const project = findProject(arg);
+        entry = project ? {input: typed, command: 'projects', project} : {input: typed, command: 'projects', unknownProject: arg};
+        lines = project ? commandLines('projects', project) : unknownProjectLines(arg);
+      }
+      const block: Block = {id: nextId.current++, lines};
+      setEntries((current) => [...current, {...entry, id: block.id, block}].slice(-MAX_ENTRIES));
+      engine.run(block); // finishes whatever was still writing first
+      return true;
     },
-    [push],
+    [engine, cancelChip, onClear],
   );
 
-  // Tab completion: returns the new input value.
-  const complete = useCallback(
-    (value: string): string => {
-      const prefix = value.trim().toLowerCase();
-      const matches = completions.filter((name) => name.startsWith(prefix));
-      if (matches.length === 0) return value;
-      if (matches.length === 1) return matches[0];
-      let common = matches[0];
+  // A clicked chip: type the command into the input, pause, then run it. Under reduced motion it runs at once.
+  const runChip = useCallback(
+    (name: string): boolean => {
+      chip.current?.finish(); // an earlier chip still typing runs now
+      if (prefersReducedMotion()) return run(name);
+      chip.current = typeChip(clock, name, setChipText, () => {
+        chip.current = null;
+        setChipText(null);
+        run(name);
+      });
+      return true;
+    },
+    [clock, run],
+  );
+
+  // Any key, click or tap: finish the chip being typed (running it) and all output being written.
+  const skip = useCallback(() => {
+    chip.current?.finish();
+    engine.skip();
+  }, [engine]);
+
+  useEffect(() => cancelChip, [cancelChip]);
+
+  // Tab: completes the command, or "projects <name>". Returns null when there is nothing to
+  // complete, so the caller can let Tab move focus as usual.
+  const complete = useCallback((value: string, suggestion: string): string | null => {
+    const prefix = value.trimStart().toLowerCase();
+    const names = [...commands, 'clear', ...projectSlugs.map((slug) => `projects ${slug}`)];
+    const matches = names.filter((name) => name.startsWith(prefix));
+    if (matches.length === 0) return null;
+    let pick: string;
+    if (matches.includes(suggestion)) {
+      pick = suggestion;
+    } else {
+      pick = matches[0];
       for (const match of matches) {
-        while (!match.startsWith(common)) common = common.slice(0, -1);
+        while (!match.startsWith(pick)) pick = pick.slice(0, -1);
       }
-      if (common === prefix) push([{kind: 'text', text: matches.join('  ')}]);
-      return common;
-    },
-    [push],
-  );
+    }
+    return pick === value ? null : pick;
+  }, []);
 
-  // History: direction -1 is older, +1 is newer. Returns the value to show.
+  // History: -1 is older, +1 is newer. Returns the value to show.
   const recall = useCallback((direction: -1 | 1, draft: string): string => {
     const list = past.current;
     const next = Math.min(Math.max(cursor.current + direction, 0), list.length);
@@ -91,5 +195,5 @@ export function useTerminal() {
     return next === list.length ? draft : list[next];
   }, []);
 
-  return {lines, run, complete, recall, maxInput: MAX_INPUT};
+  return {entries, started, visual, chipText, start, run, runChip, skip, complete, recall};
 }

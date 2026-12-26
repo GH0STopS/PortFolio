@@ -26,6 +26,8 @@ export const education = {
 };
 
 export interface Project {
+  /** Short name for `projects <name>`. */
+  slug: string;
   name: string;
   status?: string;
   stack: string;
@@ -41,6 +43,7 @@ export const job = {
 
 export const projects: Project[] = [
   {
+    slug: 'nexora',
     name: 'Nexora, Application Intelligence Platform',
     stack: 'Neo4j, LangChain, Django, FastAPI, Celery, Redis, React, D3.js, Trivy, SonarQube',
     points: [
@@ -52,6 +55,7 @@ export const projects: Project[] = [
     ],
   },
   {
+    slug: 'pentester',
     name: 'Autonomous Security-Testing Platform (Agentic Pentester)',
     stack: 'LangGraph, FastAPI, Playwright, NVD, CWE, CVE, CVSS, EPSS, OWASP Top 10',
     points: [
@@ -61,6 +65,7 @@ export const projects: Project[] = [
     ],
   },
   {
+    slug: 'agentops',
     name: 'Enterprise AgentOps and AIOps Platform',
     status: 'In progress',
     stack:
@@ -76,18 +81,21 @@ export const projects: Project[] = [
   },
 ];
 
-export const earlierProjects: {name: string; dates: string; text: string}[] = [
+export const earlierProjects: {slug: string; name: string; dates: string; text: string}[] = [
   {
+    slug: 'eyemate',
     name: 'EyeMate, blind assistant app',
     dates: '08/2023 to 04/2024',
     text: 'Built under the guidance of Corezone Solutions with Python and Android, giving visually impaired users real-time assistance and navigation features.',
   },
   {
+    slug: 'inkandpaper',
     name: 'Ink&Paper, online bookstore',
     dates: '06/2023 to 08/2023',
     text: 'Developed independently with HTML, CSS, JavaScript and MySQL as a full-stack project.',
   },
   {
+    slug: 'aws-iam',
     name: 'Cloud Security with AWS IAM',
     dates: 'Lab, 1.5 hours',
     text: 'Configured IAM roles, groups and policies for least privilege and multi-factor authentication, and wrote and tested JSON policies for secure resource management.',
@@ -162,25 +170,26 @@ export const certs: {name: string; issuer: string}[] = [
   {name: 'Introduction to Cybersecurity', issuer: 'Cisco Networking Academy'},
 ];
 
-export const commands = [
-  'whoami',
-  'about',
-  'experience',
-  'projects',
-  'skills',
-  'certs',
-  'contact',
-  'help',
-] as const;
+export const commands = ['help', 'whoami', 'experience', 'projects', 'skills', 'certs', 'contact'] as const;
 
-export const helpText: Record<(typeof commands)[number] | 'clear', string> = {
-  whoami: 'Who I am and what I work on',
-  about: 'Summary and education',
+export type CommandName = (typeof commands)[number];
+
+export const projectSlugs = [...projects, ...earlierProjects].map((project) => project.slug);
+
+// Fixed list for the rotating ghost-text suggestion ("clear" is left out on purpose).
+export const suggestionList: string[] = [
+  ...commands,
+  ...projectSlugs.map((slug) => `projects ${slug}`),
+];
+
+export const helpText: Record<string, string> = {
+  help: 'This list',
+  whoami: 'Who I am, summary and education',
   experience: 'Role at TCS and the three projects',
   projects: 'Project list with stacks',
+  'projects <name>': `One project in detail: ${projectSlugs.join(', ')}`,
   skills: 'Technical skills by area',
   certs: 'Certifications and badges',
   contact: 'Email, GitHub and LinkedIn',
-  help: 'This list',
-  clear: 'Clear the terminal output',
+  clear: 'Clear the output',
 };

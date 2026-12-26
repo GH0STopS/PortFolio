@@ -1,0 +1,22 @@
+/* Block cursor. Solid while text is being written, blinking only when idle. */
+.tw-cursor {
+  display: inline-block;
+  width: 0.6em;
+  height: 1.05em;
+  margin-inline: 1px;
+  vertical-align: text-bottom;
+  background: var(--color-accent);
+}
+.tw-cursor[data-idle='true'] {
+  animation: tw-blink 1.06s steps(1, end) infinite;
+}
+@keyframes tw-blink {
+  50% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tw-cursor[data-idle='true'] {
+    animation: none;
+  }
+}

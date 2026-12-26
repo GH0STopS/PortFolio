@@ -1,0 +1,7 @@
+/* No visible scrollbars. Panes still scroll by wheel, touch, keyboard and drag. */
+* {
+  scrollbar-width: none;
+}
+*::-webkit-scrollbar {
+  display: none;
+}

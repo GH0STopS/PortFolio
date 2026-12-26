@@ -24,8 +24,13 @@ export const redTerminalTheme = defineTheme({
     '--color-icon-accent': both('#FF3B3B'),
     '--color-accent': both('#FF3B3B'),
     '--color-on-accent': both('#0B0708'),
-    '--color-border': both('#8E1F26'),
+    // Dividers are a quiet neutral hairline. The edge of a field needs 3:1 against the surface (it is 4.1:1).
+    '--color-border': both('rgba(232, 222, 220, 0.14)'),
+    '--color-border-control': both('#7A6E6E'),
     '--color-border-emphasized': both('#FF3B3B'),
+    // Hierarchy comes from size and colour: nothing heavier than 500.
+    '--font-weight-semibold': both('500'),
+    '--font-weight-bold': both('500'),
   },
   // Hairline figures: strokes and plates follow the theme tokens above.
   localTokens: {
@@ -33,6 +38,6 @@ export const redTerminalTheme = defineTheme({
     '--hairline-hi': both('var(--color-accent)'),
     '--hairline-edge': both('var(--color-text-primary)'),
     '--hairline-mid': both('var(--color-text-secondary)'),
-    '--hairline-lo': both('var(--color-border)'),
+    '--hairline-lo': both('#8E1F26'), // accent-dim, from the brief
   },
 });

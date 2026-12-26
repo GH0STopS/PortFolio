@@ -1,305 +1,225 @@
-import {useCallback, useState, type ReactNode} from 'react';
-import {Button} from '@astryxdesign/core/Button';
-import {Divider} from '@astryxdesign/core/Divider';
-import {Grid} from '@astryxdesign/core/Grid';
-import {Heading} from '@astryxdesign/core/Heading';
-import {HStack} from '@astryxdesign/core/HStack';
-import {Layout, LayoutContent, LayoutFooter, LayoutHeader} from '@astryxdesign/core/Layout';
-import {Link} from '@astryxdesign/core/Link';
-import {List, ListItem} from '@astryxdesign/core/List';
+import {useCallback, useEffect, useRef, useState} from 'react';
+import {Layout, LayoutContent, LayoutFooter, LayoutHeader, LayoutPanel} from '@astryxdesign/core/Layout';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
-import {
-  about,
-  badges,
-  certs,
-  earlierProjects,
-  otherSkills,
-  commands,
-  education,
-  job,
-  profile,
-  projects,
-  skills,
-  helpText,
-} from './content';
-import {BootLog, shouldBoot} from './BootLog';
-import {Branches, Padlock, Terminal} from '@lucasmarkes/hairline/react';
-import {Portrait} from './Portrait';
-import {TerminalPanel} from './TerminalPanel';
-import {useTerminal} from './useTerminal';
-
-function Prompt({command}: {command: string}) {
-  return (
-    <Heading level={2} id={command}>
-      <Text type="inherit" color="accent">
-        ${' '}
-      </Text>
-      {command}
-    </Heading>
-  );
-}
-
-function Block({command, children}: {command: string; children: ReactNode}) {
-  return (
-    <VStack gap={4} as="section">
-      <Prompt command={command} />
-      {children}
-    </VStack>
-  );
-}
-
+import {useAnnounce, useMediaQuery} from '@astryxdesign/core/hooks';
+import {Avatar} from './avatar/Avatar';
+import {useAvatar} from './avatar/useAvatar';
+import {Intro, shouldRunIntro} from './Intro';
+import {CommandBox} from './CommandBox';
+import {WELCOME_HEADER_LINES} from './outputs';
+import {RightPane} from './RightPane';
+import {BlockView, FollowContext} from './typewriter/BlockView';
+import {plainText} from './typewriter/blocks';
+import {useTypewriter} from './typewriter/useTypewriter';
+import {WELCOME, useSuggestion, useTerminal} from './useTerminal';
 
 export function App() {
-  const [booting, setBooting] = useState(shouldBoot);
-  const finishBoot = useCallback(() => setBooting(false), []);
-  const terminal = useTerminal();
+  const isWide = useMediaQuery('(min-width: 800px)');
+  const tw = useTypewriter();
+  const avatar = useAvatar();
+  const terminal = useTerminal(tw, avatar.commandRun);
+  const suggestion = useSuggestion(tw);
+  const announce = useAnnounce();
+  const lastEntry = useRef<HTMLElement>(null);
+  const follow = useRef(true); // false once the visitor has scrolled up
+  const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
+  const avatarCanvas = useRef<HTMLCanvasElement>(null);
+  // Intro: 'running' (overlay up, avatar hidden) -> 'laptop' (sprite opens the laptop) -> 'done'.
+  const [intro, setIntro] = useState<'running' | 'laptop' | 'done'>(() => (shouldRunIntro() ? 'running' : 'done'));
+  const [overlay, setOverlay] = useState(intro === 'running');
+  const {touch, commandStart, commandEnd} = avatar;
+  const {start: startTerminal, skip: skipOutput} = terminal;
 
-  if (booting) return <BootLog onDone={finishBoot} />;
+  // While output is writing the avatar is loading; when the last line finishes it goes back to
+  // idle and the sleep timer starts. Each finished block is announced once, whole.
+  useEffect(() => {
+    tw.engine.handlers.onBusy = (busy) => (busy ? commandStart() : commandEnd());
+    tw.engine.handlers.onFinish = (block) => announce(plainText(block));
+  }, [tw, commandStart, commandEnd, announce]);
+
+  const run = useCallback(
+    (command: string) => {
+      follow.current = true;
+      terminal.run(command);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [terminal.run],
+  );
+  const runChip = useCallback(
+    (command: string) => {
+      follow.current = true;
+      terminal.runChip(command);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [terminal.runChip],
+  );
+  const endIntro = useCallback(() => {
+    setIntro('done');
+    touch();
+  }, [touch]);
+
+  // The first screen writes itself once the intro is over (or at once when there is no intro).
+  useEffect(() => {
+    if (intro === 'done') startTerminal();
+  }, [intro, startTerminal]);
+
+  // Any key, click or tap finishes what is being written. Listeners run in the capture phase, so
+  // the skipping key still reaches the input and a tapped chip still starts its own command.
+  useEffect(() => {
+    window.addEventListener('keydown', skipOutput, true);
+    window.addEventListener('click', skipOutput, true);
+    return () => {
+      window.removeEventListener('keydown', skipOutput, true);
+      window.removeEventListener('click', skipOutput, true);
+    };
+  }, [skipOutput]);
+
+  // Scrolling up (wheel or touch) stops the output from following new lines.
+  useEffect(() => {
+    const onWheel = (event: WheelEvent) => {
+      if (event.deltaY < 0) follow.current = false;
+    };
+    const onTouch = () => {
+      follow.current = false;
+    };
+    window.addEventListener('wheel', onWheel, {passive: true});
+    window.addEventListener('touchmove', onTouch, {passive: true});
+    return () => {
+      window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('touchmove', onTouch);
+    };
+  }, []);
+
+  // The overlay can be skipped by key or tap; so can the short laptop sprite that follows it.
+  useEffect(() => {
+    if (intro !== 'laptop') return;
+    window.addEventListener('keydown', endIntro);
+    window.addEventListener('pointerdown', endIntro);
+    return () => {
+      window.removeEventListener('keydown', endIntro);
+      window.removeEventListener('pointerdown', endIntro);
+    };
+  }, [intro, endIntro]);
+
+  // Bring the newest command to the top of the output pane; the block then follows its own lines.
+  useEffect(() => {
+    lastEntry.current?.scrollIntoView({block: 'start'});
+  }, [terminal.entries]);
+
+  const visual = (
+    <VStack hAlign="center" vAlign="center" height={isWide ? '100%' : '22dvh'} isScrollable>
+      <RightPane visual={terminal.visual} isWide={isWide} />
+    </VStack>
+  );
 
   return (
-    <Layout
-      height="auto"
-      contentWidth={960}
-      padding={4}
-      header={
-        <LayoutHeader>
-          <VStack gap={2} as="nav">
-            <Text type="code" color="secondary">
-              sarath@portfolio:~$ ls
-            </Text>
-            <HStack gap={4} wrap="wrap">
-              {commands.map((command) => (
-                <Link
-                  key={command}
-                  href={`#${command}`}
-                  type="code"
-                  onClick={(event) => {
-                    event.preventDefault();
-                    terminal.run(command);
-                  }}
-                >
-                  {command}
-                </Link>
-              ))}
-            </HStack>
-            <TerminalPanel
-              lines={terminal.lines}
-              onRun={terminal.run}
+    <VStack height="100dvh">
+      {overlay && (
+        <Intro
+          getTargetRect={() => avatarCanvas.current?.getBoundingClientRect() ?? null}
+          onHandoff={() => setIntro('laptop')}
+          onDone={(skipped) => {
+            setOverlay(false);
+            if (skipped) endIntro();
+          }}
+        />
+      )}
+      <Layout
+        height="fill"
+        padding={4}
+        header={isWide ? undefined : <LayoutHeader>{visual}</LayoutHeader>}
+        end={
+          isWide ? (
+            <LayoutPanel width="42%" hasDivider label="Visual">
+              {visual}
+            </LayoutPanel>
+          ) : undefined
+        }
+        content={
+          <Layout
+            height="fill"
+            padding={4}
+            header={
+              <LayoutHeader>
+                <BlockView
+                  engine={tw.engine}
+                  block={WELCOME}
+                  to={WELCOME_HEADER_LINES}
+                  isPending={!terminal.started}
+                  isWide={isWide}
+                  onRun={run}
+                />
+              </LayoutHeader>
+            }
+            content={
+              <LayoutContent label="Command output">
+                <FollowContext.Provider value={follow}>
+                  <VStack gap={6} paddingBlock={3}>
+                    {terminal.started && terminal.entries.length === 0 && (
+                      <Text color="secondary">
+                        Type a command or tap one below. Try <Text type="code">help</Text>.
+                      </Text>
+                    )}
+                    {terminal.entries.map((entry, index) => {
+                      const isLast = index === terminal.entries.length - 1;
+                      return (
+                        <VStack gap={2} key={entry.id} ref={isLast ? lastEntry : undefined}>
+                          {entry.input !== null && (
+                            <Text type="code">
+                              <Text type="inherit" color="accent">
+                                ❯{' '}
+                              </Text>
+                              {entry.input}
+                            </Text>
+                          )}
+                          <BlockView
+                            engine={tw.engine}
+                            block={entry.block}
+                            from={entry.input === null ? WELCOME_HEADER_LINES : 0}
+                            hasIdleCursor={isLast}
+                            isWide={isWide}
+                            onRun={run}
+                          />
+                        </VStack>
+                      );
+                    })}
+                  </VStack>
+                </FollowContext.Provider>
+              </LayoutContent>
+            }
+          />
+        }
+        footer={
+          <LayoutFooter hasDivider>
+            <CommandBox
+              suggestion={suggestion.target}
+              ghost={suggestion.shown}
+              chipText={terminal.chipText}
+              isCompact={!isWide}
+              onRun={run}
+              onChip={runChip}
               onComplete={terminal.complete}
               onRecall={terminal.recall}
-            />
-          </VStack>
-        </LayoutHeader>
-      }
-      content={
-        <LayoutContent>
-          <VStack gap={10} paddingBlock={8}>
-            <Grid columns={{minWidth: 340, max: 2}} gap={8} align="center">
-              <VStack gap={4} as="section">
-                <Text type="code" color="secondary">
-                  <Text type="inherit" color="accent">
-                    ${' '}
-                  </Text>
-                  whoami
-                </Text>
-                <Heading level={1} type="display-2" id="whoami">
-                  {profile.name}
-                </Heading>
-                <Text type="large" color="secondary">
-                  {profile.role}. {profile.focus}.
-                </Text>
-                <Text>{profile.intro}</Text>
-                <HStack gap={3} wrap="wrap">
-                  <Button variant="primary" label="See experience" href="#experience" />
-                  <Button variant="secondary" label="Contact" href="#contact" />
-                </HStack>
-              </VStack>
-              <VStack maxWidth={440}>
-                <Portrait />
-              </VStack>
-            </Grid>
-
-            <Divider />
-
-            <Block command="about">
-              <VStack gap={3}>
-                {about.map((paragraph) => (
-                  <Text key={paragraph} as="p">
-                    {paragraph}
-                  </Text>
-                ))}
-              </VStack>
-              <List density="compact" header={<Text type="label">Education</Text>}>
-                <ListItem
-                  label={education.degree}
-                  description={<Text type="supporting">{education.school}, {education.year}</Text>}
+              onKeyActivity={avatar.key}
+              onHasText={avatar.setHasText}
+              avatar={
+                <Avatar
+                  state={avatar.state}
+                  hood={avatar.hood}
+                  clickCount={avatar.clickCount}
+                  phase={intro === 'running' ? 'hidden' : intro === 'laptop' ? 'intro' : 'live'}
+                  size={isWide ? 96 : 72}
+                  reducedMotion={reducedMotion}
+                  canvasRef={avatarCanvas}
+                  onClick={avatar.click}
+                  onIntroEnd={endIntro}
                 />
-              </List>
-            </Block>
-
-            <Divider />
-
-            <Block command="experience">
-              <Grid columns={{minWidth: 300, max: 2}} gap={6} align="center">
-                <VStack gap={1}>
-                  <Heading level={3}>{job.title}</Heading>
-                  <Text color="secondary">
-                    {job.company}, {job.place}. {job.dates}.
-                  </Text>
-                </VStack>
-                <VStack maxWidth={300}>
-                  <Terminal theme="dark" label="Line drawing of a terminal window with its history in rows. Move the pointer up and down to scroll back through it." />
-                </VStack>
-              </Grid>
-              <VStack gap={8}>
-                {projects.map((project) => (
-                  <VStack gap={2} key={project.name}>
-                    <Heading level={4}>
-                      {project.name}
-                      {project.status ? ` (${project.status.toLowerCase()})` : ''}
-                    </Heading>
-                    <Text type="supporting">Stack: {project.stack}</Text>
-                    <List listStyle="disc" density="compact">
-                      {project.points.map((point) => (
-                        <ListItem key={point} label={<Text>{point}</Text>} />
-                      ))}
-                    </List>
-                  </VStack>
-                ))}
-              </VStack>
-            </Block>
-
-            <Divider />
-
-            <Block command="projects">
-              <VStack maxWidth={320}>
-                <Branches theme="dark" label="Line drawing of a commit graph: a branch forks off main and merges back. Hover a commit to lift it and its history." />
-              </VStack>
-              <List hasDividers>
-                {projects.map((project) => (
-                  <ListItem
-                    key={project.name}
-                    href="#experience"
-                    label={project.name}
-                    description={<Text type="supporting">{project.stack}</Text>}
-                  />
-                ))}
-                {earlierProjects.map((project) => (
-                  <ListItem
-                    key={project.name}
-                    label={project.name}
-                    description={<Text type="supporting">{project.dates}. {project.text}</Text>}
-                  />
-                ))}
-              </List>
-            </Block>
-
-            <Divider />
-
-            <Block command="skills">
-              <VStack gap={4}>
-                {skills.map((skill) =>
-                  skill.group === 'Security' ? (
-                    <Grid key={skill.group} columns={{minWidth: 300, max: 2}} gap={6} align="center">
-                      <VStack gap={1}>
-                        <Heading level={3}>{skill.group}</Heading>
-                        <Text color="secondary">{skill.items}</Text>
-                      </VStack>
-                      <VStack maxWidth={240}>
-                        <Padlock theme="dark" label="Line drawing of a padlock. As the pointer comes near, the shackle lifts out and swings open." />
-                      </VStack>
-                    </Grid>
-                  ) : (
-                    <VStack gap={1} key={skill.group}>
-                      <Heading level={3}>{skill.group}</Heading>
-                      <Text color="secondary">{skill.items}</Text>
-                    </VStack>
-                  ),
-                )}
-                <VStack gap={1}>
-                  <Heading level={3}>Also</Heading>
-                  <Text color="secondary">{otherSkills}</Text>
-                </VStack>
-              </VStack>
-            </Block>
-
-            <Divider />
-
-            <Block command="certs">
-              <List hasDividers>
-                {certs.map((cert) => (
-                  <ListItem
-                    key={cert.name}
-                    label={cert.name}
-                    description={<Text type="supporting">{cert.issuer}</Text>}
-                  />
-                ))}
-              </List>
-              <Grid columns={{minWidth: 112}} gap={4}>
-                {badges.map((badge) => (
-                  <VStack key={badge.src} gap={1} hAlign="center">
-                    <img
-                      src={badge.src}
-                      alt={badge.alt}
-                      width="96"
-                      height="96"
-                      style={{filter: 'grayscale(1)'}}
-                    />
-                    <Text type="supporting" justify="center">
-                      {badge.label}
-                    </Text>
-                  </VStack>
-                ))}
-              </Grid>
-            </Block>
-
-            <Divider />
-
-            <Block command="contact">
-              <VStack gap={2}>
-                <Text>
-                  Email: <Link href={`mailto:${profile.email}`}>{profile.email}</Link>
-                </Text>
-                <Text>
-                  GitHub:{' '}
-                  <Link href={profile.github} isExternalLink>
-                    github.com/GH0STopS
-                  </Link>
-                </Text>
-                <Text>
-                  LinkedIn:{' '}
-                  <Link href={profile.linkedin} isExternalLink>
-                    linkedin.com/in/sarath-anandan
-                  </Link>
-                </Text>
-              </VStack>
-            </Block>
-
-            <Divider />
-
-            <Block command="help">
-              <List>
-                {commands.map((command) => (
-                  <ListItem
-                    key={command}
-                    href={`#${command}`}
-                    label={<Text type="code">{command}</Text>}
-                    description={<Text type="supporting">{helpText[command]}</Text>}
-                  />
-                ))}
-              </List>
-            </Block>
-          </VStack>
-        </LayoutContent>
-      }
-      footer={
-        <LayoutFooter>
-          <Text type="supporting">
-            {profile.name}. Interested in {profile.interests}.
-          </Text>
-        </LayoutFooter>
-      }
-    />
+              }
+            />
+          </LayoutFooter>
+        }
+      />
+    </VStack>
   );
 }
