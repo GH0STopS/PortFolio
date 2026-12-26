@@ -15,26 +15,25 @@ import {
   projects,
   skills,
   type CommandName,
-} from './content';
-import {TIMING} from './typewriter/config';
-import type {Line, Segment} from './typewriter/blocks';
+} from './content.ts';
+import {TIMING} from './typewriter/config.ts';
+import type {Line, Segment} from './typewriter/blocks.ts';
 
 const seg = (text: string, extra: Partial<Segment> = {}): Segment => ({text, ...extra});
 const projectTitle = (p: {name: string; status?: string}) => (p.status ? `${p.name} (${p.status.toLowerCase()})` : p.name);
 
-export const WELCOME_HEADER_LINES = 2;
-
-/** First screen: name and roles (header), then summary and the hint (output pane). */
+/** First screen, after the intro: a hero, not a paragraph. The summary lives in `whoami`. */
 export function welcomeLines(): Line[] {
   return [
-    {role: 'h1', segments: [seg(profile.name)]},
-    {role: 'p', tone: 'secondary', segments: [seg(`${profile.role}, ${profile.focus}`)]},
-    {role: 'p', space: 3, segments: [seg(profile.intro)]},
+    {role: 'h1', hero: 'name', segments: [seg(profile.name)]},
+    {role: 'p', hero: 'role', space: 2, segments: [seg(profile.role)]},
+    {role: 'p', hero: 'exp', space: 2, segments: [seg('1.5+ years @ TCS')]},
+    {role: 'p', tone: 'supporting', space: 3, segments: [seg('GenAI | DevOps | Backend', {tone: 'secondary'})]},
     {
       role: 'p',
-      tone: 'secondary',
+      tone: 'supporting',
       space: 1,
-      segments: [seg('Type a command below or tap one. Try '), seg('help', {code: true}), seg('.')],
+      segments: [seg("Type '"), seg('help', {code: true}), seg("' to begin.")],
     },
   ];
 }
@@ -49,9 +48,9 @@ const loading = (what: string): Line => ({
 const bullets = (points: string[]): Line[] =>
   points.map((point) => ({role: 'bullet', segments: [seg(point)]}));
 
-function help(): Line[] {
+export function helpLines(): Line[] {
   const names = ['help', 'whoami', 'experience', 'projects', 'projects <name>', 'skills', 'certs', 'contact', 'clear'];
-  return names.map((name) => ({
+  const rows: Line[] = names.map((name) => ({
     role: 'p',
     mode: 'row',
     plain: `${name}: ${helpText[name]}`,
@@ -60,6 +59,7 @@ function help(): Line[] {
       seg(helpText[name], {tone: 'secondary'}),
     ],
   }));
+  return [...rows, {role: 'p', tone: 'supporting', space: 2, segments: [seg('some files are hidden', {tone: 'secondary'})]}];
 }
 
 function whoami(): Line[] {
@@ -247,7 +247,7 @@ export function unknownProjectLines(arg: string): Line[] {
 export function commandLines(command: CommandName, project?: string): Line[] {
   switch (command) {
     case 'help':
-      return help();
+      return helpLines();
     case 'whoami':
       return whoami();
     case 'experience':

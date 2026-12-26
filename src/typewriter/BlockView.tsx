@@ -1,4 +1,4 @@
-import {createContext, useContext, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode, type RefObject} from 'react';
+import {createContext, useContext, type CSSProperties, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode, type RefObject} from 'react';
 import {Heading} from '@astryxdesign/core/Heading';
 import {HStack} from '@astryxdesign/core/HStack';
 import {Link} from '@astryxdesign/core/Link';
@@ -12,6 +12,14 @@ import './terminal.css';
 export const FollowContext = createContext<RefObject<boolean> | null>(null);
 
 const HIDDEN = {visibility: 'hidden'} as const;
+
+// The hero: JetBrains Mono at 800, sized by clamp(). The name wraps between words, never inside one.
+const HERO_FONT = "'JetBrains Mono', ui-monospace, monospace";
+const HERO: Record<'name' | 'role' | 'exp', CSSProperties> = {
+  name: {fontFamily: HERO_FONT, fontWeight: 800, fontSize: 'clamp(2.5rem, 7vw, 6rem)', lineHeight: 0.95, letterSpacing: '-0.05em', textTransform: 'uppercase', overflowWrap: 'break-word'},
+  role: {fontFamily: HERO_FONT, fontWeight: 800, fontSize: 'clamp(1.5rem, 3.5vw, 3rem)', lineHeight: 1.05, letterSpacing: '-0.03em', textTransform: 'uppercase', overflowWrap: 'break-word'},
+  exp: {fontFamily: HERO_FONT, fontWeight: 800, fontSize: 'clamp(1.25rem, 2.5vw, 2rem)', lineHeight: 1.15, letterSpacing: '-0.02em', textTransform: 'uppercase', overflowWrap: 'break-word'},
+};
 
 function Cursor({idle}: {idle: boolean}) {
   return <span className="tw-cursor" data-idle={idle} aria-hidden="true" />;
@@ -94,7 +102,19 @@ function LineView({line, shown, cursorAt, cursor, isWide, onRun, lineRef}: LineP
   const color = line.tone === 'secondary' ? 'secondary' : line.tone === 'accent' ? 'accent' : undefined;
   const type = line.tone === 'supporting' ? 'supporting' : undefined;
   let body: ReactNode;
-  if (line.role === 'h1') {
+  if (line.hero && (line.role === 'h1' || line.role === 'h2')) {
+    body = (
+      <Heading level={line.role === 'h1' ? 1 : 2} color={color ?? 'primary'} style={HERO[line.hero]}>
+        {content}
+      </Heading>
+    );
+  } else if (line.hero) {
+    body = (
+      <Text as="div" color={line.hero === 'role' ? 'accent' : undefined}>
+        <span style={{display: 'block', ...HERO[line.hero]}}>{content}</span>
+      </Text>
+    );
+  } else if (line.role === 'h1') {
     body = (
       <Heading level={1} type={isWide ? 'display-3' : undefined}>
         {content}

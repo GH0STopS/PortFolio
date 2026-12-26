@@ -32,6 +32,8 @@ export interface Line {
   pause?: number;
   /** Tree drawing in front of the line (decorative, not announced). */
   prefix?: string;
+  /** Large hero type: the name, the role or the experience line. */
+  hero?: 'name' | 'role' | 'exp';
   /** Right-pane visual that starts dissolving in when this line starts. */
   cue?: string;
   /** Extra space above the line, in spacing steps. */

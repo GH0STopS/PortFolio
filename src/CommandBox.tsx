@@ -2,6 +2,7 @@ import {useRef, useState, type ReactNode} from 'react';
 import {Button} from '@astryxdesign/core/Button';
 import {HStack} from '@astryxdesign/core/HStack';
 import {Text} from '@astryxdesign/core/Text';
+import {Token} from '@astryxdesign/core/Token';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {VStack} from '@astryxdesign/core/VStack';
 import {commands} from './content';
@@ -26,9 +27,11 @@ interface Props {
   onHasText?: (hasText: boolean) => void;
   /** Narrow screen: the chips scroll sideways in one row instead of wrapping. */
   isCompact?: boolean;
+  /** The flag was found: a "root" badge sits beside the prompt for the session. */
+  isRoot?: boolean;
 }
 
-export function CommandBox({suggestion, ghost, chipText, onRun, onChip, onComplete, onRecall, avatar, onKeyActivity, onHasText, isCompact}: Props) {
+export function CommandBox({suggestion, ghost, chipText, onRun, onChip, onComplete, onRecall, avatar, onKeyActivity, onHasText, isCompact, isRoot}: Props) {
   const [value, setValue] = useState('');
   const draft = useRef('');
 
@@ -68,6 +71,11 @@ export function CommandBox({suggestion, ghost, chipText, onRun, onChip, onComple
       </HStack>
       <VStack gap={0}>
         <HStack gap={2} align="center">
+          {isRoot && (
+            <HStack style={{flexShrink: 0}}>
+              <Token label="root" size="sm" color="red" />
+            </HStack>
+          )}
           <Text type="code" color="accent">
           ❯
         </Text>

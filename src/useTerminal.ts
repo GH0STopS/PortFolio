@@ -1,5 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {commands, projectSlugs, suggestionList, type CommandName} from './content';
+import {ctfCommand} from './ctf';
 import {commandLines, notFoundLines, unknownProjectLines, welcomeLines} from './outputs';
 import type {Block} from './typewriter/blocks';
 import {typeChip, typeSuggestions, type ChipTyping} from './typewriter/typers';
@@ -75,11 +76,20 @@ export function useSuggestion({clock}: Typewriter) {
 /** The first screen. Its first lines fill the page header, the rest open the output pane. */
 export const WELCOME: Block = {id: 0, lines: welcomeLines()};
 
-export function useTerminal(tw: Typewriter, onClear?: () => void) {
+export interface TerminalOptions {
+  onClear?: () => void;
+  /** The flag was entered: start the reward. */
+  onFlag?: () => void;
+}
+
+const HERO_ENTRY: Entry = {id: 0, input: null, command: null, block: WELCOME};
+
+export function useTerminal(tw: Typewriter, {onClear, onFlag}: TerminalOptions = {}) {
   const {engine, clock} = tw;
   const [entries, setEntries] = useState<Entry[]>([]);
   const [visual, setVisual] = useState<Visual>('portrait');
   const [started, setStarted] = useState(false);
+  const startedRef = useRef(false);
   // A chip being typed into the input: the text shown so far, or null.
   const [chipText, setChipText] = useState<string | null>(null);
   const nextId = useRef(1);
@@ -98,7 +108,8 @@ export function useTerminal(tw: Typewriter, onClear?: () => void) {
   // First screen, once the intro is over.
   const start = useCallback(() => {
     setStarted(true);
-    setEntries([{id: 0, input: null, command: null, block: WELCOME}]);
+    startedRef.current = true;
+    setEntries([HERO_ENTRY]);
     engine.run(WELCOME);
   }, [engine]);
 
@@ -121,7 +132,7 @@ export function useTerminal(tw: Typewriter, onClear?: () => void) {
       if (name === 'clear' && !arg) {
         engine.clear(); // cancels everything still writing
         cancelChip();
-        setEntries([]);
+        setEntries(startedRef.current ? [HERO_ENTRY] : []); // clear brings the hero back
         setVisual('portrait');
         onClear?.();
         return true;
@@ -129,7 +140,12 @@ export function useTerminal(tw: Typewriter, onClear?: () => void) {
 
       let entry: Omit<Entry, 'id' | 'block'> = {input: typed, command: null};
       let lines = notFoundLines(typed);
-      if (isCommand(name) && !arg) {
+      let granted = false;
+      const hidden = ctfCommand(typed); // ls, cat, sudo: matched against a fixed table
+      if (hidden) {
+        lines = hidden.lines;
+        granted = hidden.kind === 'flag';
+      } else if (isCommand(name) && !arg) {
         entry = {input: typed, command: name};
         lines = commandLines(name);
       } else if (name === 'projects' && arg) {
@@ -138,11 +154,13 @@ export function useTerminal(tw: Typewriter, onClear?: () => void) {
         lines = project ? commandLines('projects', project) : unknownProjectLines(arg);
       }
       const block: Block = {id: nextId.current++, lines};
-      setEntries((current) => [...current, {...entry, id: block.id, block}].slice(-MAX_ENTRIES));
+      // The hero gives way to the first command's output.
+      setEntries((current) => [...current.filter((e) => e.input !== null), {...entry, id: block.id, block}].slice(-MAX_ENTRIES));
       engine.run(block); // finishes whatever was still writing first
+      if (granted) onFlag?.();
       return true;
     },
-    [engine, cancelChip, onClear],
+    [engine, cancelChip, onClear, onFlag],
   );
 
   // A clicked chip: type the command into the input, pause, then run it. Under reduced motion it runs at once.

@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
+import {VisuallyHidden} from '@astryxdesign/core/VisuallyHidden';
 import {Layout, LayoutContent, LayoutFooter, LayoutHeader, LayoutPanel} from '@astryxdesign/core/Layout';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
@@ -7,24 +8,45 @@ import {Avatar} from './avatar/Avatar';
 import {useAvatar} from './avatar/useAvatar';
 import {Intro, shouldRunIntro} from './Intro';
 import {CommandBox} from './CommandBox';
-import {WELCOME_HEADER_LINES} from './outputs';
+import {DotRain} from './DotRain';
+import {profile} from './content';
 import {RightPane} from './RightPane';
 import {BlockView, FollowContext} from './typewriter/BlockView';
 import {plainText} from './typewriter/blocks';
 import {useTypewriter} from './typewriter/useTypewriter';
-import {WELCOME, useSuggestion, useTerminal} from './useTerminal';
+import {useSuggestion, useTerminal} from './useTerminal';
+import {prefersReducedMotion} from './typewriter/useTypewriter';
 
 export function App() {
   const isWide = useMediaQuery('(min-width: 800px)');
   const tw = useTypewriter();
   const avatar = useAvatar();
-  const terminal = useTerminal(tw, avatar.commandRun);
+  // The flag was found: root for the rest of the session (a local flag only), dot rain for 3 s.
+  const [isRoot, setIsRoot] = useState(() => {
+    try {
+      return window.sessionStorage.getItem('root') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [rain, setRain] = useState(false);
+  const onFlag = useCallback(() => {
+    setIsRoot(true);
+    if (!prefersReducedMotion()) setRain(true);
+    try {
+      window.sessionStorage.setItem('root', '1');
+    } catch {
+      /* storage can be blocked: root then lasts until reload */
+    }
+  }, []);
+  const terminal = useTerminal(tw, {onClear: avatar.commandRun, onFlag});
   const suggestion = useSuggestion(tw);
   const announce = useAnnounce();
   const lastEntry = useRef<HTMLElement>(null);
   const follow = useRef(true); // false once the visitor has scrolled up
   const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
   const avatarCanvas = useRef<HTMLCanvasElement>(null);
+  const paneRef = useRef<HTMLElement>(null);
   // Intro: 'running' (overlay up, avatar hidden) -> 'laptop' (sprite opens the laptop) -> 'done'.
   const [intro, setIntro] = useState<'running' | 'laptop' | 'done'>(() => (shouldRunIntro() ? 'running' : 'done'));
   const [overlay, setOverlay] = useState(intro === 'running');
@@ -107,17 +129,21 @@ export function App() {
     lastEntry.current?.scrollIntoView({block: 'start'});
   }, [terminal.entries]);
 
+  const heroShown = terminal.entries.some((entry) => entry.input === null);
+
   const visual = (
-    <VStack hAlign="center" vAlign="center" height={isWide ? '100%' : '22dvh'} isScrollable>
+    <VStack hAlign="center" vAlign="center" height={isWide ? '100%' : '22dvh'} isScrollable ref={paneRef}>
       <RightPane visual={terminal.visual} isWide={isWide} />
     </VStack>
   );
 
   return (
     <VStack height="100dvh">
+      {rain && <DotRain clock={tw.clock} onDone={() => setRain(false)} />}
       {overlay && (
         <Intro
           getTargetRect={() => avatarCanvas.current?.getBoundingClientRect() ?? null}
+          getPaneRect={() => paneRef.current?.getBoundingClientRect() ?? null}
           onHandoff={() => setIntro('laptop')}
           onDone={(skipped) => {
             setOverlay(false);
@@ -140,26 +166,12 @@ export function App() {
           <Layout
             height="fill"
             padding={4}
-            header={
-              <LayoutHeader>
-                <BlockView
-                  engine={tw.engine}
-                  block={WELCOME}
-                  to={WELCOME_HEADER_LINES}
-                  isPending={!terminal.started}
-                  isWide={isWide}
-                  onRun={run}
-                />
-              </LayoutHeader>
-            }
             content={
               <LayoutContent label="Command output">
                 <FollowContext.Provider value={follow}>
                   <VStack gap={6} paddingBlock={3}>
-                    {terminal.started && terminal.entries.length === 0 && (
-                      <Text color="secondary">
-                        Type a command or tap one below. Try <Text type="code">help</Text>.
-                      </Text>
+                    {!heroShown && (
+                      <VisuallyHidden as="h1">{profile.name}</VisuallyHidden>
                     )}
                     {terminal.entries.map((entry, index) => {
                       const isLast = index === terminal.entries.length - 1;
@@ -176,7 +188,6 @@ export function App() {
                           <BlockView
                             engine={tw.engine}
                             block={entry.block}
-                            from={entry.input === null ? WELCOME_HEADER_LINES : 0}
                             hasIdleCursor={isLast}
                             isWide={isWide}
                             onRun={run}
@@ -197,6 +208,7 @@ export function App() {
               ghost={suggestion.shown}
               chipText={terminal.chipText}
               isCompact={!isWide}
+              isRoot={isRoot}
               onRun={run}
               onChip={runChip}
               onComplete={terminal.complete}
@@ -205,8 +217,9 @@ export function App() {
               onHasText={avatar.setHasText}
               avatar={
                 <Avatar
-                  state={avatar.state}
-                  hood={avatar.hood}
+                  // Root keeps the hood up whenever the avatar would otherwise be idle.
+                  state={isRoot && avatar.state === 'idle' ? 'hoodie' : avatar.state}
+                  hood={avatar.hood || isRoot}
                   clickCount={avatar.clickCount}
                   phase={intro === 'running' ? 'hidden' : intro === 'laptop' ? 'intro' : 'live'}
                   size={isWide ? 96 : 72}

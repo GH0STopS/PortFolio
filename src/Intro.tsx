@@ -7,8 +7,7 @@ import {
   clamp,
   colsAvatar,
   colsPhoto,
-  easeInOut,
-  lerp,
+    lerp,
   loadImage,
   pairCells,
   sampleGrid,
@@ -17,19 +16,21 @@ import {
 
 const SEEN_KEY = 'intro-seen';
 
-// Timeline in ms. The sprite takes over at HANDOFF and plays INTRO_MS (1150) more: 3350 + 1150 = 4500 ms in all.
+// Timeline in ms. The sprite takes over at HANDOFF and plays INTRO_MS (1150) more: 5450 + 1150 = 6600 ms in all.
 // </> mark, breaks into dots, dots regroup as the photo portrait, the photo's dots morph into the
-// dotted avatar, the dots disperse and then fly into the avatar slot at the bottom left of the page,
-// where the sprite takes over.
-const MARK_END = 450;
-const BREAK_END = 800;
-const REGROUP_END = 1500;
-const MORPH_END = 2250;
-const DISPERSE_END = 2800;
-const CONVERGE_END = 3400;
-const MOVE_END = 3500;
+// dotted avatar, the dots disperse and then fly in two streams: into the avatar slot at the bottom
+// left (where the sprite takes over) and into the right pane (where the portrait is).
+const MARK_END = 750;
+const BREAK_END = 1350;
+const REGROUP_END = 2500;
+const MORPH_END = 3750;
+const DISPERSE_END = 4550;
+const CONVERGE_END = 5550;
+const MOVE_END = 5700;
 const MORPH_SPREAD = 0.6;
-const HANDOFF = 3350;
+const HANDOFF = 5550;
+/** Share of the dots that fly to the right pane; the rest land in the avatar slot. */
+const PANE_SHARE = 0.6;
 
 export function shouldRunIntro(): boolean {
   try {
@@ -48,7 +49,8 @@ function markSeen() {
   }
 }
 
-const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
+// Quintic smootherstep: no visible start or stop, gentler than the cubic in dots.ts.
+const smooth = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
 
 interface Dot {
   sx: number; // scatter position, where the dot starts
@@ -57,8 +59,9 @@ interface Dot {
   b: Cell; // its place in the dotted avatar
   dx: number; // how far it drifts when the dotted avatar disperses
   dy: number;
-  tx: number; // where it ends: a point in the avatar slot
+  tx: number; // where it ends: a point in the avatar slot or in the right pane
   ty: number;
+  toPane: boolean;
   delay: number; // 0..1, staggers the morph and the flight
   fromMark: boolean;
 }
@@ -68,15 +71,17 @@ const dotRadius = (cell: Cell) => cell.cell * (0.12 + 0.38 * cell.light);
 interface Props {
   /** Where the avatar lands: the avatar slot in the command box, in viewport pixels. */
   getTargetRect: () => DOMRect | null;
+  /** The right-pane visual area, where the other stream of dots lands. */
+  getPaneRect: () => DOMRect | null;
   /** The sprite starts here, fading in under the last frames of the overlay. */
   onHandoff: () => void;
   onDone: (skipped: boolean) => void;
 }
 
-export function Intro({getTargetRect, onHandoff, onDone}: Props) {
+export function Intro({getTargetRect, getPaneRect, onHandoff, onDone}: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const callbacks = useRef({getTargetRect, onHandoff, onDone});
-  callbacks.current = {getTargetRect, onHandoff, onDone};
+  const callbacks = useRef({getTargetRect, getPaneRect, onHandoff, onDone});
+  callbacks.current = {getTargetRect, getPaneRect, onHandoff, onDone};
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -133,8 +138,8 @@ export function Intro({getTargetRect, onHandoff, onDone}: Props) {
       if (cancelled) return;
 
       // 1. The </> mark, sampled into dots.
-      const fontSize = Math.min(H * 0.34, (W * 0.8) / 1.8);
-      const step = Math.max(5, fontSize / 26);
+      const fontSize = Math.min(H * 0.2, (W * 0.5) / 1.8);
+      const step = Math.max(3.5, fontSize / 22);
       const probe = document.createElement('canvas');
       probe.width = W;
       probe.height = H;
@@ -150,7 +155,7 @@ export function Intro({getTargetRect, onHandoff, onDone}: Props) {
         for (let x = step / 2; x < W; x += step) {
           if (pixels[(Math.floor(y) * W + Math.floor(x)) * 4 + 3] > 140) {
             const angle = Math.random() * Math.PI * 2;
-            const distance = 70 + Math.random() * 170;
+            const distance = 50 + Math.random() * 130;
             mark.push({x, y, sx: x + Math.cos(angle) * distance, sy: y + Math.sin(angle) * distance});
           }
         }
@@ -160,6 +165,12 @@ export function Intro({getTargetRect, onHandoff, onDone}: Props) {
       // 2. Targets. The photo and the dotted avatar share one height and one floor; each is as wide as its
       // own aspect makes it. The last stop is the avatar slot in the command box.
       const slot = callbacks.current.getTargetRect() ?? new DOMRect(W * 0.05, H - 140, 96, 96);
+      // The right pane's portrait box: centred in the pane, square-ish, never wider than the portrait is.
+      const pane = callbacks.current.getPaneRect();
+      const side = pane ? Math.min(pane.width * 0.8, pane.height * 0.85, 440) : 0;
+      const box = pane
+        ? new DOMRect(pane.x + (pane.width - side) / 2, pane.y + (pane.height - side) / 2, side, side)
+        : null;
       const ph = Math.min(H * 0.74, (W * 0.92) / aspectOf(DOTTED_AVATAR));
       const py = (H - ph) / 2;
       const pw = ph * aspectOf(DOTTED_AVATAR);
@@ -183,6 +194,7 @@ export function Intro({getTargetRect, onHandoff, onDone}: Props) {
         // The first dots are the mark's own dots; the rest start from a random mark dot's scatter point.
         const own = i < mark.length;
         const source = own ? mark[i] : mark[Math.floor(Math.random() * mark.length)];
+        const toPane = box !== null && Math.random() < PANE_SHARE;
         return {
           sx: source.sx + (own ? 0 : (Math.random() - 0.5) * 24),
           sy: source.sy + (own ? 0 : (Math.random() - 0.5) * 24),
@@ -194,8 +206,9 @@ export function Intro({getTargetRect, onHandoff, onDone}: Props) {
             return {dx: Math.cos(angle) * distance, dy: Math.sin(angle) * distance - 20};
           })(),
           // Inside the figure's footprint in the slot: the middle 60% of its width, the lower 80% of its height.
-          tx: slot.x + slot.width * (0.2 + Math.random() * 0.6),
-          ty: slot.y + slot.height * (0.2 + Math.random() * 0.8),
+          tx: toPane ? box!.x + box!.width * Math.random() : slot.x + slot.width * (0.2 + Math.random() * 0.6),
+          ty: toPane ? box!.y + box!.height * Math.random() : slot.y + slot.height * (0.2 + Math.random() * 0.8),
+          toPane,
           delay: pair.delay,
           fromMark: own,
         };
@@ -214,7 +227,7 @@ export function Intro({getTargetRect, onHandoff, onDone}: Props) {
 
         // The background fades out while the dots fly, so the page shows through at the end.
         const flyU = clamp((t - MORPH_END) / (MOVE_END - MORPH_END));
-        const bgAlpha = 1 - clamp((flyU - 0.4) / 0.6);
+        const bgAlpha = 1 - smooth(clamp((flyU - 0.35) / 0.65));
         ctx.fillStyle = background;
         ctx.globalAlpha = bgAlpha;
         ctx.fillRect(0, 0, W, H);
@@ -223,8 +236,8 @@ export function Intro({getTargetRect, onHandoff, onDone}: Props) {
 
         if (t < BREAK_END) {
           // The mark, then it breaks into dots that fly apart.
-          const appear = clamp(t / 350);
-          const e = easeOut(clamp((t - MARK_END) / (BREAK_END - MARK_END)));
+          const appear = smooth(clamp(t / 600));
+          const e = smooth(clamp((t - MARK_END) / (BREAK_END - MARK_END)));
           ctx.globalAlpha = appear;
           for (const dot of mark) {
             ctx.beginPath();
@@ -235,20 +248,20 @@ export function Intro({getTargetRect, onHandoff, onDone}: Props) {
         } else {
           const regroupU = (t - BREAK_END) / (REGROUP_END - BREAK_END);
           const morphU = clamp((t - REGROUP_END) / (MORPH_END - REGROUP_END));
-          const disperseU = easeOut(clamp((t - MORPH_END) / (DISPERSE_END - MORPH_END)));
+          const disperseU = smooth(clamp((t - MORPH_END) / (DISPERSE_END - MORPH_END)));
           const convergeU = clamp((t - DISPERSE_END) / (CONVERGE_END - DISPERSE_END));
 
           for (const dot of dots) {
             // 1. from the scatter into the photo portrait
             const local = clamp((regroupU - (dot.fromMark ? 0 : dot.delay * 0.4)) / 0.6);
-            const e1 = easeInOut(local);
+            const e1 = smooth(local);
             let x = lerp(dot.sx, dot.a.x, e1);
             let y = lerp(dot.sy, dot.a.y, e1);
             let r = lerp(dot.fromMark ? 0.9 : 0.4, 1, e1) * dotRadius(dot.a);
             let alpha = dot.fromMark ? 1 : clamp(local * 4);
             // 2. from the photo portrait into the dotted avatar
             if (morphU > 0) {
-              const e2 = easeInOut(clamp(morphU * (1 + MORPH_SPREAD) - dot.delay * MORPH_SPREAD));
+              const e2 = smooth(clamp(morphU * (1 + MORPH_SPREAD) - dot.delay * MORPH_SPREAD));
               x = lerp(x, dot.b.x, e2);
               y = lerp(y, dot.b.y, e2);
               r = lerp(r, dotRadius(dot.b), e2);
@@ -258,7 +271,7 @@ export function Intro({getTargetRect, onHandoff, onDone}: Props) {
             y += dot.dy * disperseU;
             // 4. the dots fly into the avatar slot, shrinking and fading as they land
             if (convergeU > 0) {
-              const e3 = easeInOut(clamp(convergeU * 1.5 - dot.delay * 0.5));
+              const e3 = smooth(clamp(convergeU * 1.5 - dot.delay * 0.5));
               x = lerp(x, dot.tx, e3);
               y = lerp(y, dot.ty, e3);
               r *= lerp(1, 0.3, e3);

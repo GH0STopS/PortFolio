@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "test": "node --experimental-strip-types --test src/avatar/reducer.test.ts src/typewriter/typewriter.test.ts",
+    "test": "node --experimental-strip-types --test src/avatar/reducer.test.ts src/typewriter/typewriter.test.ts src/ctf.test.ts",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
